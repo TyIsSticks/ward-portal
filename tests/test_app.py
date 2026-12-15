@@ -1,3 +1,6 @@
+from urllib.robotparser import RobotFileParser
+
+
 def _feed_path(client):
     from app import db
     with db.connect() as conn:
@@ -76,3 +79,11 @@ def test_todays_birthdays_on_dashboard_todo(client):
     assert "Tell Tia Today happy birthday!" in page
     assert "Tell Abe Aged happy birthday! They turn 40." in page
     assert "Tell Lin Later" not in page
+
+
+def test_robots_lets_google_calendar_fetch_feeds(client):
+    robots = RobotFileParser()
+    robots.parse(client.get("/robots.txt").text.splitlines())
+    assert robots.can_fetch("Google-Calendar-Importer", "/feed/some-token/birthdays.ics")
+    assert robots.can_fetch("Google-Calendar-Importer", "/feed/1/lessons/some-token/eq.ics")
+    assert not robots.can_fetch("Googlebot", "/login")

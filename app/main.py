@@ -320,4 +320,6 @@ def healthz():
 
 @app.get("/robots.txt", response_class=Response)
 def robots():
-    return Response("User-agent: *\nDisallow: /\n", media_type="text/plain")
+    # Google Calendar obeys robots.txt when it fetches a subscribed calendar, so the feeds must be allowed.
+    # They still send X-Robots-Tag: noindex, and their addresses are secret.
+    return Response("User-agent: *\nAllow: /feed/\nDisallow: /\n", media_type="text/plain")
