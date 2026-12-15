@@ -17,7 +17,7 @@ _ROW_RE = re.compile(r"^(?P<gender>[MF]) (?P<age>\d{1,3})(?: (?P<day>\d{1,2}) (?
 
 @dataclass(frozen=True)
 class Member:
-    name: str              # "Last, First Middle"
+    name: str              # "Last, First Middle", or just "First" for someone with no last name in LCR
     gender: str            # "M" / "F"
     age: int | None
     birth_year: int | None
@@ -66,7 +66,7 @@ def parse_page(words: list[dict]) -> list[Member]:
     members = []
     for r in rows:
         name = " ".join(t for _, t in sorted(r["name"]))
-        if "," not in name:
+        if not name:
             continue
         m = r["m"]
         month = MONTHS.get(m["mon"].lower()) if m["mon"] else None

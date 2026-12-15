@@ -41,6 +41,15 @@ def test_directory_rows_and_wrapped_names():
     ]
 
 
+def test_directory_keeps_people_with_only_one_name():
+    page = words(*DIR_HEADER,
+                 ("Doe, Jane", 22, 70), ("F", 200, 70), ("21", 240, 70), ("3 Jan 2005", 270, 70),
+                 ("Cher", 22, 85), ("F", 200, 85), ("24", 240, 85), ("9 Oct 2002", 270, 85),
+                 ("Count: 2", 22, 100))
+    assert [(m.name, m.birth_month, m.birth_day) for m in directory.parse_page(page)] == [
+        ("Doe, Jane", 1, 3), ("Cher", 10, 9)]
+
+
 def test_directory_page_without_header_is_ignored():
     assert directory.parse_page(words(("Something else", 22, 50))) == []
 
@@ -84,6 +93,14 @@ def test_ministering_districts_companionships_and_people():
     assert [(a.name, a.gender, a.month, a.day) for a in second.assigned] == [
         ("Longname, Mary Anne Elizabeth", "F", 2, 2)]
     assert districts[1].companionships[0].ministers == ["Gee, Sam", "Hay, Tom", "Ivy, Lou"]
+
+
+def test_ministering_keeps_assigned_people_with_only_one_name():
+    page = words(("North District", 22, 30), ("Presidency Member: Okey, Austin", 22, 42),
+                 *_comp(60, ["Doe, John"], [("Cher", "Female", "9 Oct"), ("Brown, Bob", "Male", "12 Dec")]))
+    comp = ministering.parse_words([page])[0].companionships[0]
+    assert [(a.name, a.gender, a.month, a.day) for a in comp.assigned] == [
+        ("Cher", "F", 10, 9), ("Brown, Bob", "M", 12, 12)]
 
 
 def test_detect_rejects_non_pdf():

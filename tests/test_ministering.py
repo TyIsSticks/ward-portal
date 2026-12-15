@@ -56,6 +56,71 @@ def test_sync_people_tracks_moves_and_tags_move_ins(client):
         assert back["returned"] == ["Able, Al"]
 
 
+def _upload_directory(client, monkeypatch, members):
+    import app.main as main
+    monkeypatch.setattr(main, "detect", lambda data: "directory")
+    monkeypatch.setattr(main.directory, "parse_pdf", lambda data: members)
+    return client.post("/upload", files={"file": ("d.pdf", b"%PDF", "application/pdf")})
+
+
+EM = ROSTER[4]                                # Eads, Em, born 29 Feb 2004
+EMMY = member("Emmy", "F", 2, 29, 2004)       # the same birth date under another name
+WITHOUT_EM = [p for p in ROSTER if p is not EM]
+
+
+def test_upload_asks_about_a_new_name_with_a_known_birth_date(client, monkeypatch):
+    login(client)
+    _upload_directory(client, monkeypatch, ROSTER)
+    with db.ward_connect(1) as c:
+        em = ids(c)["Eads, Em"]
+        m.set_tags(c, em, ["Needs extra care"])
+        c.execute("INSERT INTO teachers (org, name, person_id, feed_token) VALUES ('rs', 'Em Eads', ?, 't')", (em,))
+
+    r = _upload_directory(client, monkeypatch, WITHOUT_EM + [EMMY])
+    review = str(r.url)
+    assert "/upload/review/" in review and "Same person as <strong>Em Eads</strong>" in r.text
+    with db.ward_connect(1) as c:                                   # nothing changes until it's answered
+        assert "Emmy" not in ids(c) and m.people(c)[em]["active"]
+
+    assert "Choose an answer" in client.post(review, data={}).text
+    assert "Choose an answer" in client.post(review, data={f"who_{len(WITHOUT_EM)}": "1"}).text   # not a candidate
+    pending = review.rsplit("/", 1)[1]
+    assert "expired" in client.get(f"/ministering/import/{pending}").text
+
+    r = client.post(review, data={f"who_{len(WITHOUT_EM)}": str(em)})
+    assert "Em Eads is now Emmy" in r.text
+    with db.ward_connect(1) as c:
+        assert ids(c)["Emmy"] == em and "Eads, Em" not in ids(c)
+        assert m.people(c)[em]["tags"] == ["Needs extra care"]      # kept, and not a move-in
+        assert c.execute("SELECT name FROM teachers").fetchone()[0] == "Emmy"
+        rows = c.execute("SELECT name, missing_since FROM birthdays WHERE month = 2").fetchall()
+        assert [tuple(b) for b in rows] == [("Emmy", None)]
+    assert "already finished" in client.post(review, data={f"who_{len(WITHOUT_EM)}": str(em)}).text
+    assert "Upload complete" in _upload_directory(client, monkeypatch, WITHOUT_EM + [EMMY]).text   # not asked again
+
+
+def test_upload_can_say_the_new_name_is_someone_different(client, monkeypatch):
+    login(client)
+    _upload_directory(client, monkeypatch, ROSTER)
+    r = _upload_directory(client, monkeypatch, WITHOUT_EM + [EMMY])
+    r = client.post(str(r.url), data={f"who_{len(WITHOUT_EM)}": "new"})
+    assert "Moved in (1)" in r.text and "Moved out (1)" in r.text
+    with db.ward_connect(1) as c:
+        people = {p["name"]: p for p in m.people(c).values()}
+        assert people["Emmy"]["tags"] == ["New move-in"] and "Eads, Em" not in people
+    assert "Upload complete" in _upload_directory(client, monkeypatch, WITHOUT_EM + [EMMY]).text   # not asked again
+
+
+def test_rename_question_only_when_the_old_name_is_gone(client):
+    with db.ward_connect(1) as conn:
+        m.sync_people(conn, ROSTER)
+        assert m.find_renames(conn, ROSTER + [EMMY]) == []                                      # e.g. a twin
+        assert m.find_renames(conn, WITHOUT_EM + [member("Emmy", "M", 2, 29, 2004)]) == []      # gender differs
+        assert m.find_renames(conn, WITHOUT_EM + [member("Emmy", "F", 2, 29, None)]) == []      # no birth year
+        # Two new names can't both be her.
+        assert len(m.find_renames(conn, WITHOUT_EM + [EMMY, member("Emmy Lou", "F", 2, 29, 2004)])) == 2
+
+
 def test_directory_feeds_birthdays():
     bdays = m.directory_birthdays([member("Eads, Em", "F", 2, 29), member("Nobirth, X", month=None, day=None)])
     assert [(b.name, b.month, b.day) for b in bdays] == [("Eads, Em", 2, 29)]

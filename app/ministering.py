@@ -6,6 +6,7 @@ with a role: 'minister' (in the companionship) or 'assigned' (ministered to by i
 import difflib
 import json
 import sqlite3
+from dataclasses import asdict
 from datetime import date
 
 from .reports import directory, ministering as report
@@ -77,22 +78,83 @@ def _age(row, today: date | None = None) -> int | None:
     return today.year - row["birth_year"] - ((today.month, today.day) < (row["birth_month"], row["birth_day"] or 1))
 
 
-def sync_people(conn: sqlite3.Connection, members: list[directory.Member]) -> dict:
-    """Make the active roster match the directory. Returns names moved in, moved out, and returned."""
-    first_import = conn.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 0
-    existing = [dict(r) for r in conn.execute("SELECT * FROM people")]
+def _match_members(existing: list[dict], members: list[directory.Member]) -> list[dict | None]:
+    """The person on the roster with each member's name, or None where nobody has it."""
     by_key = {(p["name"], p["birth_year"], p["birth_month"], p["birth_day"]): p for p in existing}
     by_name: dict[str, list[dict]] = {}
     for p in existing:
         by_name.setdefault(p["name"], []).append(p)
 
     seen: set[int] = set()
-    moved_in, returned = [], []
+    out = []
     for m in members:
         p = by_key.get((m.name, m.birth_year, m.birth_month, m.birth_day))
         if p is None:  # same name, corrected birth date
             candidates = [c for c in by_name.get(m.name, []) if c["id"] not in seen]
             p = candidates[0] if len(candidates) == 1 else None
+        if p:
+            seen.add(p["id"])
+        out.append(p)
+    return out
+
+
+def find_renames(conn: sqlite3.Connection, members: list[directory.Member]) -> list[dict]:
+    """New names that may be someone already on the roster: same gender and full birth date, and that
+    person's own name isn't in the directory. A person decides; this only finds who to ask about.
+
+    Each has the member's `index` in `members`, and the `candidates` it could be.
+    """
+    existing = [dict(r) for r in conn.execute("SELECT * FROM people ORDER BY active DESC, name COLLATE NOCASE")]
+    matched = _match_members(existing, members)
+    seen = {p["id"] for p in matched if p}
+    out = []
+    for i, (m, p) in enumerate(zip(members, matched)):
+        if p or not (m.birth_year and m.birth_month and m.birth_day):
+            continue
+        candidates = [{"id": c["id"], "name": c["name"], "active": bool(c["active"])} for c in existing
+                      if c["id"] not in seen and c["gender"] == m.gender
+                      and (c["birth_year"], c["birth_month"], c["birth_day"])
+                      == (m.birth_year, m.birth_month, m.birth_day)]
+        if candidates:
+            out.append({"index": i, "member": asdict(m), "candidates": candidates})
+    return out
+
+
+def rename_person(conn: sqlite3.Connection, person_id: int, name: str) -> None:
+    """Give someone on the roster a new name, keeping their tags, ministering, interviews and lessons."""
+    old = conn.execute("SELECT name FROM people WHERE id = ?", (person_id,)).fetchone()["name"]
+    conn.execute("UPDATE people SET name = ? WHERE id = ?", (name, person_id))
+    # Teachers keep their own copy of the name.
+    conn.execute("UPDATE teachers SET name = ? WHERE person_id = ? AND name = ?",
+                 (display_name(name), person_id, display_name(old)))
+    # Birthdays go by name, so move theirs too, unless the new name is already on the calendar.
+    birthday = ("FROM people p WHERE p.id = ? AND birthdays.name = ? "
+                "AND birthdays.month = p.birth_month AND birthdays.day = p.birth_day")
+    conn.execute(f"UPDATE OR IGNORE birthdays SET name = ? WHERE EXISTS (SELECT 1 {birthday})", (name, person_id, old))
+    conn.execute(f"DELETE FROM birthdays WHERE EXISTS (SELECT 1 {birthday})", (person_id, old))
+
+
+def sync_people(conn: sqlite3.Connection, members: list[directory.Member],
+                renames: dict[int, int] | None = None) -> dict:
+    """Make the active roster match the directory. Returns names moved in, moved out, and returned.
+
+    `renames` maps an index in `members` to the person it was confirmed to be (see find_renames).
+    """
+    renamed = []
+    for i, person_id in (renames or {}).items():
+        old = conn.execute("SELECT name FROM people WHERE id = ?", (person_id,)).fetchone()["name"]
+        rename_person(conn, person_id, members[i].name)
+        renamed.append({"old": old, "new": members[i].name})
+
+    first_import = conn.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 0
+    existing = [dict(r) for r in conn.execute("SELECT * FROM people")]
+    matched = _match_members(existing, members)
+    for i, person_id in (renames or {}).items():
+        matched[i] = next(p for p in existing if p["id"] == person_id)
+
+    seen: set[int] = set()
+    moved_in, returned = [], []
+    for m, p in zip(members, matched):
         if p is None:
             cur = conn.execute(
                 "INSERT INTO people (name, gender, birth_year, birth_month, birth_day) VALUES (?, ?, ?, ?, ?)",
@@ -115,7 +177,7 @@ def sync_people(conn: sqlite3.Connection, members: list[directory.Member]) -> di
     conn.executemany("UPDATE people SET active = 0, left_at = datetime('now') WHERE id = ?",
                      [(p["id"],) for p in moved_out])
     return {"moved_in": sorted(moved_in), "moved_out": sorted(p["name"] for p in moved_out),
-            "returned": sorted(returned), "total": len(members), "first_import": first_import}
+            "returned": sorted(returned), "renamed": renamed, "total": len(members), "first_import": first_import}
 
 
 def directory_birthdays(members: list[directory.Member]) -> list[Birthday]:

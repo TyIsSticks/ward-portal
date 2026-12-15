@@ -19,7 +19,8 @@ RIGHT_MIN_X = 285     # assigned people start near x=296; household labels sit i
 _GAP = 12             # horizontal gap (pt) that separates columns within a line
 
 _NAME_RE = re.compile(r"^[^\W\d][^,@\d]*, [^,@\d]+$")
-_ASSIGNED_RE = re.compile(r"^(?P<name>[^\W\d][^,@\d]*, [^@\d]+?) (?P<gender>Male|Female) (?P<day>\d{1,2}) (?P<mon>[A-Z][a-z]{2})$")
+# The comma is optional: someone with no last name in LCR is listed as just "First".
+_ASSIGNED_RE = re.compile(r"^(?P<name>[^\W\d][^,@\d]*?(?:, [^@\d]+?)?) (?P<gender>Male|Female) (?P<day>\d{1,2}) (?P<mon>[A-Z][a-z]{2})$")
 
 
 @dataclass

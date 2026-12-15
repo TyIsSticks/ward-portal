@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Same person? · {{ ward_name }}{% endblock %}
+{% block main_class %}narrow-page{% endblock %}
+{% block content %}
+<div class="page-head"><div class="grow"><h1>Same person?</h1>
+  <div class="sub">{{ "This new name has" if found|length == 1 else "These new names have" }} the same birth date and gender as
+    someone whose old name isn’t in this Member List. Nothing has been changed yet.</div></div></div>
+<form method="post" class="stack">
+  {% for f in found %}
+  {% set m = f.member %}
+  <section class="card">
+    <fieldset class="choices">
+      <legend>{{ display(m.name) }} <span class="muted small">· {{ m.gender }} · born {{ m.birth_day }} {{ month_names[m.birth_month][:3] }} {{ m.birth_year }}</span></legend>
+      {% for c in f.candidates %}
+      <label><input type="radio" name="who_{{ f.index }}" value="{{ c.id }}" required>
+        Same person as <strong>{{ display(c.name) }}</strong>{% if not c.active %} <span class="muted small">(moved out earlier)</span>{% endif %}</label>
+      {% endfor %}
+      <label><input type="radio" name="who_{{ f.index }}" value="new" required> Someone different (a new move-in)</label>
+    </fieldset>
+  </section>
+  {% endfor %}
+  <p class="muted small">“Same person” keeps their tags, ministering, interviews and lessons, and changes their name to the new one.</p>
+  <div class="row"><button>Finish upload</button> <a href="/upload">Cancel</a></div>
+</form>
+{% endblock %}

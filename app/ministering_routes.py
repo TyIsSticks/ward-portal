@@ -183,7 +183,7 @@ def import_review(pending_id: int, request: Request, user: dict = leader):
     with db.ward_connect(user["ward"]["id"]) as conn:
         payload = m.load_pending(conn, pending_id)
         everyone = m.people(conn)
-    if payload is None:
+    if payload is None or "unmatched" not in payload:
         flash(request, "error", "That import has expired. Upload the report again.")
         return RedirectResponse("/ministering", status_code=303)
     return render(request, "ministering/import_review.html", user=user, pending_id=pending_id,
@@ -200,7 +200,7 @@ async def import_confirm(pending_id: int, request: Request, user: dict = leader)
         return RedirectResponse(f"/ministering/import/{pending_id}", status_code=303)
     with db.ward_connect(user["ward"]["id"]) as conn:
         payload = m.load_pending(conn, pending_id)
-        if payload is None:
+        if payload is None or "unmatched" not in payload:
             flash(request, "error", "That import has expired. Upload the report again.")
             return RedirectResponse("/ministering", status_code=303)
         valid = {r[0] for r in conn.execute("SELECT id FROM people")}

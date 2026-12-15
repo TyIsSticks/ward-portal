@@ -7,6 +7,8 @@
   <h2>Ward roster</h2>
   <p><strong>{{ roster.total }}</strong> people in the directory.
     {% if roster.first_import %}This was the first directory upload, so everyone was added.{% endif %}</p>
+  {% if roster.renamed %}<h3>Name changed ({{ roster.renamed|length }})</h3>
+  <ul>{% for r in roster.renamed %}<li>{{ r.old }} is now {{ r.new }}</li>{% endfor %}</ul>{% endif %}
   {% if not roster.first_import %}
   <div class="cols">
     <div>

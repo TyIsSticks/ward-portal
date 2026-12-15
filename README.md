@@ -115,7 +115,10 @@ them. Any Leader can see and edit both.
 Typical cycle (for either organization):
 
 1. Upload the latest **Member List** so move-ins and move-outs are current. New people are tagged
-   *New move-in*, and anyone who moved out is struck through wherever they appear.
+   *New move-in*, and anyone who moved out is struck through wherever they appear. If a new name has
+   the same birth date and gender as someone whose old name is gone from the list (a marriage, or a
+   changed preferred name), the upload stops and asks whether they're the same person. *Same person*
+   updates their name and keeps their history; *Someone different* adds a move-in.
 2. Upload **Ministering Assignments** to import what's in LCR now. LCR's PDF doesn't say which
    organization it's from, so it's filed by the ministers: brothers → Elders Quorum, sisters →
    Relief Society. If they're mixed, the import asks. If a name doesn't exactly match

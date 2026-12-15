@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import asdict
 from datetime import date, timedelta
 from contextlib import asynccontextmanager
 
@@ -227,10 +228,22 @@ async def upload(request: Request, file: UploadFile, org: str = Form(""),
     if kind == "conference":
         return lessons_routes.save_conference(request, user, parsed, "pdf")
 
+    if kind == "directory":
+        with db.ward_connect(user["ward"]["id"]) as conn:
+            if ministering.find_renames(conn, parsed):  # ask before changing anything
+                pending_id = ministering.save_pending(conn, user["username"],
+                                                      {"members": [asdict(m) for m in parsed]})
+                return RedirectResponse(f"/upload/review/{pending_id}", status_code=303)
+    return _finish_upload(request, user, kind, parsed)
+
+
+def _finish_upload(request: Request, user: dict, kind: str, parsed: list, renames: dict[int, int] | None = None,
+                   pending_id: int | None = None) -> HTMLResponse:
+    """Apply a Member List or Birthday List and show what changed."""
     with db.ward_connect(user["ward"]["id"]) as conn:
         roster = None
         if kind == "directory":
-            roster = ministering.sync_people(conn, parsed)
+            roster = ministering.sync_people(conn, parsed, renames)
             bdays = ministering.directory_birthdays(parsed)
         else:
             bdays = parsed
@@ -239,11 +252,61 @@ async def upload(request: Request, file: UploadFile, org: str = Form(""),
                    "added": [b.display_name for b in added],
                    "missing": [b.display_name for b in missing]}
         if roster:
+            renamed = [{k: birthdays.display_name(n) for k, n in r.items()} for r in roster.pop("renamed")]
             summary["roster"] = {k: [birthdays.display_name(n) for n in v] if isinstance(v, list) else v
-                                 for k, v in roster.items()}
+                                 for k, v in roster.items()} | {"renamed": renamed}
         conn.execute("INSERT INTO uploads (report, uploaded_by, summary) VALUES (?, ?, ?)",
                      (kind, user["username"], json.dumps(summary)))
+        if pending_id is not None:
+            conn.execute("DELETE FROM pending_imports WHERE id = ?", (pending_id,))
     return render(request, "upload_result.html", user=user, summary=summary, kind=kind)
+
+
+def _pending_members(conn, pending_id: int) -> list[directory.Member] | None:
+    payload = ministering.load_pending(conn, pending_id)
+    return [directory.Member(**m) for m in payload["members"]] if payload and "members" in payload else None
+
+
+def _upload_expired(request: Request) -> RedirectResponse:
+    flash(request, "error", "That upload was already finished or has expired. Upload the Member List again.")
+    return RedirectResponse("/upload", status_code=303)
+
+
+@app.get("/upload/review/{pending_id}", response_class=HTMLResponse)
+def upload_review(pending_id: int, request: Request, user: dict = Depends(auth.require_user)):
+    """Ask whether new names are people already on the roster. Nothing has been changed yet."""
+    with db.ward_connect(user["ward"]["id"]) as conn:
+        members = _pending_members(conn, pending_id)
+        if members is None:
+            return _upload_expired(request)
+        found = ministering.find_renames(conn, members)
+    return render(request, "upload_review.html", user=user, found=found, display=birthdays.display_name)
+
+
+@app.post("/upload/review/{pending_id}", response_class=HTMLResponse)
+async def upload_review_confirm(pending_id: int, request: Request, user: dict = Depends(auth.require_user)):
+    form = await request.form()
+    with db.ward_connect(user["ward"]["id"]) as conn:
+        members = _pending_members(conn, pending_id)
+        if members is None:
+            return _upload_expired(request)
+        found = ministering.find_renames(conn, members)
+    renames, error = {}, ""
+    for f in found:
+        choice = form.get(f"who_{f['index']}", "")
+        if choice == "new":
+            continue
+        person_id = next((c["id"] for c in f["candidates"] if str(c["id"]) == choice), None)
+        if person_id is None:
+            error = "Choose an answer for each person."
+        elif person_id in renames.values():
+            error = "Two names can’t be the same person. Check your answers."
+        else:
+            renames[f["index"]] = person_id
+    if error:
+        flash(request, "error", error)
+        return RedirectResponse(f"/upload/review/{pending_id}", status_code=303)
+    return _finish_upload(request, user, "directory", members, renames, pending_id)
 
 
 def _import_ministering(request: Request, user: dict, districts, hint: str | None) -> RedirectResponse:
